@@ -99,7 +99,10 @@ app.get('/state', (req, res) => res.json({ current, queue, live, error }));
 // /canli?link=YOUTUBE_LINKI
 app.get('/canli', (req, res) => {
   const id = String(req.query.link || '').match(/(?:youtu\.be\/|v=|live\/|^)([\w-]{11})(?![\w-])/)?.[1];
-  if (!id) return res.status(400).send('Link tapılmadı. Nümunə: /canli?link=https://youtube.com/live/XXXXXXXXXXX');
+  if (!id) return res.send('<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+    + '<form style="font:18px sans-serif;padding:16px"><p>Canlının linkini yapışdırın</p>'
+    + '<input name="link" required style="width:100%;font-size:18px;padding:10px">'
+    + '<button style="font-size:18px;padding:10px 20px;margin-top:10px">Qoş</button></form>');
   manualId = id; error = ''; connect();
   res.redirect('/');
 });
