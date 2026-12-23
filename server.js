@@ -51,16 +51,43 @@ async function onChat(msg) {
   }
 }
 
-// Kanalda canlı yayımı tapır; yoxdursa 30 saniyədən bir yoxlayır
+// Rəsmi YouTube API: kanalın son videoları arasında canlını axtarır
+const KEY = process.env.YT_API_KEY;
+async function api(route, params) {
+  const r = await fetch(`https://www.googleapis.com/youtube/v3/${route}?` + new URLSearchParams({ ...params, key: KEY }));
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error?.message || r.status);
+  return d.items || [];
+}
+async function findLive() {
+  const playlistId = 'UU' + String(cfg.channelId).trim().slice(2);
+  const items = await api('playlistItems', { part: 'contentDetails', playlistId, maxResults: 10 });
+  if (!items.length) return null;
+  const videos = await api('videos', { part: 'snippet', id: items.map(i => i.contentDetails.videoId).join(',') });
+  return videos.find(v => v.snippet.liveBroadcastContent === 'live')?.id || null;
+}
+
+// Canlını kanal ID ilə və ya əl ilə verilən linklə tapır
+let chat = null, timer = null, manualId = null, error = '';
 async function connect() {
-  const chat = new LiveChat({ channelId: cfg.channelId });
-  let done = false;
-  const retry = () => { if (done) return; done = true; live = false; chat.stop(); setTimeout(connect, 30000); };
-  chat.on('start', id => { live = true; console.log('Canlı tapıldı:', id); });
-  chat.on('chat', onChat);
-  chat.on('end', retry);
-  chat.on('error', e => { console.log('Chat xətası:', e.message || e); if (!live) retry(); });
-  if (!(await chat.start())) retry();
+  clearTimeout(timer);
+  const old = chat; chat = null; old?.stop(); live = false;
+  let liveId = manualId;
+  if (!liveId && KEY) {
+    try { liveId = await findLive(); error = liveId ? '' : 'public canlı görünmür'; }
+    catch (e) { error = e.message; console.log('API xətası:', error); }
+    clearTimeout(timer);
+    if (chat) return;
+    if (!liveId && !manualId) { timer = setTimeout(connect, 30000); return; }
+    liveId = manualId || liveId;
+  }
+  const c = chat = new LiveChat(liveId ? { liveId } : { channelId: String(cfg.channelId).trim() });
+  const retry = () => { if (chat !== c) return; chat = null; live = false; c.stop(); timer = setTimeout(connect, 30000); };
+  c.on('start', id => { live = true; error = ''; console.log('Canlı tapıldı:', id); });
+  c.on('chat', m => { if (chat === c) onChat(m); });
+  c.on('end', () => { manualId = null; retry(); });
+  c.on('error', e => { error = String(e.message || e); console.log('Chat xətası:', error); if (!live) retry(); });
+  if (!(await c.start())) retry();
 }
 
 const app = express();
@@ -68,7 +95,14 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 app.get('/bg.jpg', (req, res) => res.sendFile(path.join(__dirname, 'bg.jpg'), e => e && res.status(404).end()));
 app.get('/music/:file', (req, res) => /^\d+.*\.(mp3|m4a|ogg|wav)$/i.test(req.params.file)
   ? res.sendFile(path.basename(req.params.file), { root: MUSIC }) : res.status(404).end());
-app.get('/state', (req, res) => res.json({ current, queue, live }));
+app.get('/state', (req, res) => res.json({ current, queue, live, error }));
+// /canli?link=YOUTUBE_LINKI
+app.get('/canli', (req, res) => {
+  const id = String(req.query.link || '').match(/(?:youtu\.be\/|v=|live\/|^)([\w-]{11})(?![\w-])/)?.[1];
+  if (!id) return res.status(400).send('Link tapılmadı. Nümunə: /canli?link=https://youtube.com/live/XXXXXXXXXXX');
+  manualId = id; error = ''; connect();
+  res.redirect('/');
+});
 app.post('/done/:id', (req, res) => {
   if (current && current.id === Number(req.params.id)) next();
   res.end();
